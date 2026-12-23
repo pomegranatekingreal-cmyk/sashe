@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SASHE — Hexagonal Tactical Chess</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #f59e0b;
+      --p1: #38bdf8;
+      --p2: #f43f5e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); line-height: 1.5; padding: 20px; }
+    header { text-align: center; margin-bottom: 24px; }
+    header h1 { font-size: 2.5rem; letter-spacing: 3px; color: var(--accent); }
+    header p { color: var(--muted); }
+    .container { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 1fr 380px; gap: 24px; }
+    @media (max-width: 950px) { .container { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border-radius: 12px; padding: 20px; border: 1px solid #334155; }
+    .board-wrap { display: flex; flex-direction: column; align-items: center; overflow-x: auto; }
+    svg { max-width: 100%; height: auto; user-select: none; }
+    .status-bar { width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding: 10px 14px; background: #0f172a; border-radius: 8px; }
+    .turn-badge { font-weight: 700; padding: 4px 10px; border-radius: 6px; }
+    .p1-bg { background: rgba(56, 189, 248, 0.2); color: var(--p1); border: 1px solid var(--p1); }
+    .p2-bg { background: rgba(244, 63, 94, 0.2); color: var(--p2); border: 1px solid var(--p2); }
+    button { background: var(--accent); color: #0f172a; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: #334155; color: var(--text); }
+    .promo-box { margin-top: 12px; padding: 12px; background: #0f172a; border-radius: 8px; display: none; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .log { width: 100%; height: 150px; overflow-y: auto; background: #0f172a; padding: 10px; border-radius: 8px; font-family: monospace; font-size: 0.85rem; margin-top: 12px; color: #cbd5e1; }
+    h2, h3 { color: var(--accent); margin-bottom: 10px; }
+    ul { padding-left: 18px; margin-bottom: 14px; color: #cbd5e1; font-size: 0.92rem; }
+    li { margin-bottom: 5px; }
+    .piece-tag { font-weight: bold; color: #fff; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>SASHE</h1>
+  <p>8×8 Hexagonal Tactical Chess — Medieval Meets Modern Military</p>
+</header>
+
+<div class="container">
+  <!-- LEFT: PLAYABLE HEX BOARD -->
+  <div class="card board-wrap">
+    <div class="status-bar">
+      <div>Turn: <span id="turnDisplay" class="turn-badge p1-bg">BLUE (P1)</span></div>
+      <div id="infoText" style="font-size:0.9rem; color:#cbd5e1;">Select a piece to move</div>
+      <button class="secondary" onclick="resetGame()">Reset</button>
+    </div>
+
+    <svg id="boardSvg" width="660" height="560" viewBox="0 0 660 560"></svg>
+
+    <div id="promoBox" class="promo-box">
+      <span style="font-weight:bold; color:var(--accent);">Promote Sergeant:</span>
+      <button onclick="promoteSelected('B')">Bomber (3 pts)</button>
+      <button onclick="promoteSelected('Sp')">Spearer (4 pts)</button>
+      <button onclick="promoteSelected('Em')">Empress (10 pts)</button>
+      <button id="emperorPromoBtn" style="display:none; background:#10b981; color:#fff;" onclick="promoteSelected('E')">Emergency Emperor (0 pts)</button>
+    </div>
+
+    <div class="log" id="moveLog"></div>
+  </div>
+
+  <!-- RIGHT: OFFICIAL RULEBOOK -->
+  <div class="card">
+    <h2>Official Sashe Rules</h2>
+    <ul>
+      <li><span class="piece-tag">Board:</span> 8×8 grid (64 hexagons). Directions: TR, TL, R, L, BR, BL.</li>
+      <li><span class="piece-tag">Emperor (E):</span> Moves 1 hex in any of the 6 directions. If captured, Empress becomes Emperor (losing unlimited range).</li>
+      <li><span class="piece-tag">Empress (Em):</span> Slides unlimited hexes in all 6 directions.</li>
+      <li><span class="piece-tag">Watcher (W):</span> Slides L & R. Captures enemies within 2 hexes of itself.</li>
+      <li><span class="piece-tag">Sergeant (S):</span> Moves & captures 1 or 2 hexes forward (TR/TL for Blue, BR/BL for Red). Earns points per capture to promote.</li>
+      <li><span class="piece-tag">Spearer (Sp):</span> Slides unlimited diagonal lines (TR, TL, BR, BL). Captures strictly 2 hexes away (unobstructed) in forward diagonals + L/R.</li>
+      <li><span class="piece-tag">Bomber (B):</span> Moves 1 hex adjacent. Ranged capture strictly 3 hexes away in any of the 6 directions (stays in place). Must move every 3 turns unless it fires!</li>
+    </ul>
+
+    <h3>Royal Succession</h3>
+    <ul>
+      <li><strong>1. Emperor dies first:</strong> Empress becomes the new Emperor (1-hex movement).</li>
+      <li><strong>2. Both E & Em die:</strong> Emergency Promotion unlocks! Promote any Sergeant to Emperor for 0 pts (teleports to throne).</li>
+      <li><strong>3. No royals or Sergeants left:</strong> Defeat!</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+const ROWS = 8;
+const COLS = 8;
+const HEX_R = 32;
+let board = [];
+let turn = 1;
+let selected = null;
+let legalActions = [];
+let royalState = {
+  1: { empAlive: true, empressAlive: true, emergencyUsed: false },
+  2: { empAlive: true, empressAlive: true, emergencyUsed: false }
+};
+
+const DIRS_EVEN = {
+  R:,
+  L:  [0, -1],
+  TR: [-1, 0],
+  TL: [-1, -1],
+  BR:,
+  BL: [1, -1]
+};
+
+const DIRS_ODD = {
+  R:,
+  L:  [0, -1],
+  TR: [-1, 1],
+  TL: [-1, 0],
+  BR:,
+  BL: [1, 0]
+};
+
+function stepHex(r, c, dir) {
+  const map = (r % 2 === 0) ? DIRS_EVEN : DIRS_ODD;
+  const delta = map[dir];
+  if (!delta) return null;
+  const nr = r + delta[0];
+  const nc = c + delta[1];
+  if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return null;
+  return [nr, nc];
+}
+
+function getNeighbors(r, c) {
+  return Object.keys(DIRS_EVEN).map(d => stepHex(r, c, d)).filter(Boolean);
+}
+
+function logMsg(msg) {
+  const el = document.getElementById('moveLog');
+  el.innerHTML = '<div>&gt; ' + msg + '</div>' + el.innerHTML;
+}
+
+function resetGame() {
+  board = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+  turn = 1;
+  selected = null;
+  legalActions = [];
+  royalState = {
+    1: { empAlive: true, empressAlive: true, emergencyUsed: false },
+    2: { empAlive: true, empressAlive: true, emergencyUsed: false }
+  };
+
+  const backRank = ['W', 'B', 'Sp', 'E', 'Em', 'Sp', 'B', 'W'];
+  for (let c = 0; c < COLS; c++) {
+    board[0][c] = { type: backRank[c], owner: 2, pts: 0, idleTurns: 0 };
+    board[1][c] = { type: 'S', owner: 2, pts: 0, idleTurns: 0 };
+    board[7][c] = { type: backRank[c], owner: 1, pts: 0, idleTurns: 0 };
+    board[6][c] = { type: 'S', owner: 1, pts: 0, idleTurns: 0 };
+  }
+
+  document.getElementById('moveLog').innerHTML = '';
+  logMsg('Sashe match started! Blue moves first.');
+  updateUI();
+}
+
+function getActions(r, c) {
+  const p = board[r][c];
+  if (!p) return [];
+  const actions = [];
+  const allDirs = ['TR', 'TL', 'R', 'L', 'BR', 'BL'];
+
+  if (p.type === 'E') {
+    for (const d of allDirs) {
+      const nxt = stepHex(r, c, d);
+      if (nxt) {
+        const target = board[nxt[0]][nxt[1]];
+        if (!target) {
+          actions.push({ r: nxt[0], c: nxt[1], type: 'move', dir: d, dist: 1 });
+        } else if (target.owner !== p.owner) {
+          actions.push({ r: nxt[0], c: nxt[1], type: 'capture', dir: d, dist: 1 });
+        }
+      }
+    }
+  }
+
+  if (p.type === 'Em') {
+    for (const d of allDirs) {
+      let cur = [r, c];
+      let dist = 0;
+      while (true) {
+        cur = stepHex(cur[0], cur[1], d);
+        dist++;
+        if (!cur) break;
+        const target = board[cur[0]][cur[1]];
+        if (!target) {
+          actions.push({ r: cur[0], c: cur[1], type: 'move', dir: d, dist: dist });
+        } else {
+          if (target.owner !== p.owner) {
+            actions.push({ r: cur[0], c: cur[1], type: 'capture', dir: d, dist: dist });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (p.type === 'W') {
+    for (const d of ['L', 'R']) {
+      let cur = [r, c];
+      let dist = 0;
+      while (true) {
+        cur = stepHex(cur[0], cur[1], d);
+        dist++;
+        if (!cur) break;
+        if (!board[cur[0]][cur[1]]) {
+          actions.push({ r: cur[0], c: cur[1], type: 'move', dir: d, dist: dist });
+        } else {
+          break;
+        }
+      }
+    }
+    const ring1 = getNeighbors(r, c);
+    const seen = new Set(ring1.map(x => x[0] + ',' + x[1]));
+    const ring2 = [];
+    for (const n1 of ring1) {
+      for (const n2 of getNeighbors(n1[0], n1[1])) {
+        const key = n2[0] + ',' + n2[1];
+        if (!seen.has(key) && !(n2[0] === r && n2[1] === c)) {
+          seen.add(key);
+          ring2.push(n2);
+        }
+      }
+    }
+    for (const pos of [...ring1, ...ring2]) {
+      const target = board[pos[0]][pos[1]];
+      if (target && target.owner !== p.owner) {
+        actions.push({ r: pos[0], c: pos[1], type: 'capture', dir: 'ZONE', dist: 1 });
+      }
+    }
+  }
+
+  if (p.type === 'S') {
+    const fwdDirs = p.owner === 1 ? ['TR', 'TL'] : ['BR', 'BL'];
+    for (const d of fwdDirs) {
+      let cur = [r, c];
+      for (let step = 1; step <= 2; step++) {
+        cur = stepHex(cur[0], cur[1], d);
+        if (!cur) break;
+        const target = board[cur[0]][cur[1]];
+        if (!target) {
+          actions.push({ r: cur[0], c: cur[1], type: 'move', dir: d, dist: step });
+        } else {
+          if (target.owner !== p.owner) {
+            actions.push({ r: cur[0], c: cur[1], type: 'capture', dir: d, dist: step });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (p.type === 'Sp') {
+    for (const d of ['TR', 'TL', 'BR', 'BL']) {
+      let cur = [r, c];
+      let dist = 0;
+      while (true) {
+        cur = stepHex(cur[0], cur[1], d);
+        dist++;
+if (!cur || board[cur[0]][cur[1]]) break;
+actions.push({ r: cur[0], c: cur[1], type: 'move', dir: d, dist: dist });
+}
+}
+const capDirs = p.owner === 1 ? ['TR', 'TL', 'L', 'R'] : ['BR', 'BL', 'L', 'R'];
+for (const d of capDirs) {
+const s1 = stepHex(r, c, d);
+if (s1 && !board[s1[0]][s1[1]]) {
+const s2 = stepHex(s1[0], s1[1], d);
+if (s2) {
+const target = board[s2[0]][s2[1]];
+if (target && target.owner !== p.owner) {
+actions.push({ r: s2[0], c: s2[1], type: 'capture', dir: d, dist: 2 });
+}
+}
+}
+}
+}
+if (p.type === 'B') {
+for (const d of allDirs) {
+const nxt = stepHex(r, c, d);
+if (nxt && !board[nxt[0]][nxt[1]]) {
+actions.push({ r: nxt[0], c: nxt[1], type: 'move', dir: d, dist: 1 });
+}
+}
+for (const d of allDirs) {
+let cur = [r, c];
+for (let i = 0; i < 3; i++) {
+cur = cur ? stepHex(cur[0], cur[1], d) : null;
+}
+if (cur) {
+const target = board[cur[0]][cur[1]];
+if (target && target.owner !== p.owner) {
+actions.push({ r: cur[0], c: cur[1], type: 'ranged', dir: d, dist: 3 });
+}
+}
+}
+}
+return actions;
+}
+function handleCellClick(r, c) {
+const clickedAction = legalActions.find(a => a.r === r && a.c === c);
+if (selected && clickedAction) {
+executeAction(selected.r, selected.c, clickedAction);
+return;
+}
+const piece = board[r][c];
+if (piece && piece.owner === turn) {
+selected = { r: r, c: c };
+legalActions = getActions(r, c);
+updateUI();
+} else {
+selected = null;
+legalActions = [];
+updateUI();
+}
+}
+function executeAction(sr, sc, act) {
+const piece = board[sr][sc];
+const target = board[act.r][act.c];
+const valMap = { E: 0, Em: 10, W: 5, Sp: 4, B: 3, S: 2 };
+let extraTurn = false;
+if (target) {
+if (piece.type === 'S') piece.pts += (valMap[target.type] || 2);
+handleRoyalCapture(target);
+}
+if (piece.type === 'B') {
+if (act.type === 'ranged') {
+piece.idleTurns = 0;
+board[act.r][act.c] = null;
+} else {
+if (piece.idleTurns >= 2) extraTurn = true;
+piece.idleTurns = 0;
+board[act.r][act.c] = piece;
+board[sr][sc] = null;
+}
+} else {
+board[act.r][act.c] = piece;
+board[sr][sc] = null;
+}
+for (let r = 0; r < ROWS; r++) {
+for (let c = 0; c < COLS; c++) {
+const cell = board[r][c];
+if (cell && cell.owner === turn && cell.type === 'B' && cell !== piece) {
+cell.idleTurns++;
+}
+}
+}
+const pName = turn === 1 ? 'Blue' : 'Red';
+logMsg(pName + ': ' + piece.type + act.dir + act.dist + (target ? ' (Captured ' + target.type + ')' : ''));
+selected = null;
+legalActions = [];
+if (!extraTurn) {
+turn = turn === 1 ? 2 : 1;
+} else {
+logMsg(pName + ' used Bomber 3-turn maneuver — move another piece!');
+}
+updateUI();
+}
+function handleRoyalCapture(target) {
+const owner = target.owner;
+const st = royalState[owner];
+const name = owner === 1 ? 'Blue' : 'Red';
+if (target.type === 'E') {
+st.empAlive = false;
+let promoted = false;
+for (let r = 0; r < ROWS; r++) {
+for (let c = 0; c < COLS; c++) {
+if (board[r][c] && board[r][c].owner === owner && board[r][c].type === 'Em') {
+board[r][c].type = 'E';
+st.empAlive = true;
+st.empressAlive = false;
+promoted = true;
+logMsg('ROYAL SUCCESSION: ' + name + "'s Empress became Emperor!");
+}
+}
+}
+if (!promoted) checkDefeat(owner);
+} else if (target.type === 'Em') {
+st.empressAlive = false;
+logMsg(name + "'s Empress was captured!");
+}
+}
+function checkDefeat(owner) {
+const st = royalState[owner];
+const name = owner === 1 ? 'Blue' : 'Red';
+let hasSergeant = false;
+for (let r = 0; r < ROWS; r++) {
+for (let c = 0; c < COLS; c++) {
+if (board[r][c] && board[r][c].owner === owner && board[r][c].type === 'S') {
+hasSergeant = true;
+}
+}
+}
+if (!st.emergencyUsed && hasSergeant) {
+logMsg('ALERT: Both ' + name + ' royals fell! Select a Sergeant for Emergency Emperor Promotion!');
+} else {
+alert('CHECKMATE! ' + (owner === 1 ? 'Red' : 'Blue') + ' wins the game!');
+resetGame();
+}
+}
+function promoteSelected(newType) {
+if (!selected) return;
+const p = board[selected.r][selected.c];
+if (!p || p.type !== 'S') return;
+if (newType === 'E') {
+const st = royalState[p.owner];
+if (st.empAlive || st.empressAlive || st.emergencyUsed) return;
+st.empAlive = true;
+st.emergencyUsed = true;
+p.type = 'E';
+const tr = p.owner === 1 ? 7 : 0;
+const tc = 3;
+if (!board[tr][tc]) {
+board[tr][tc] = p;
+board[selected.r][selected.c] = null;
+}
+logMsg('EMERGENCY SUCCESSION: Sergeant became Emperor!');
+} else {
+const cost = { B: 3, Sp: 4, Em: 10 }[newType];
+if (p.pts < cost) {
+alert('Need ' + cost + ' points (Sergeant has ' + p.pts + ')');
+return;
+}
+p.pts -= cost;
+p.type = newType;
+logMsg('Sergeant promoted to ' + newType + '!');
+}
+selected = null;
+legalActions = [];
+turn = turn === 1 ? 2 : 1;
+updateUI();
+}
+function updateUI() {
+const turnEl = document.getElementById('turnDisplay');
+turnEl.textContent = turn === 1 ? 'BLUE (P1)' : 'RED (P2)';
+turnEl.className = 'turn-badge ' + (turn === 1 ? 'p1-bg' : 'p2-bg');
+const promoBox = document.getElementById('promoBox');
+const empBtn = document.getElementById('emperorPromoBtn');
+const curPiece = selected ? board[selected.r][selected.c] : null;
+if (curPiece && curPiece.type === 'S') {
+const st = royalState[curPiece.owner];
+document.getElementById('infoText').textContent = 'Sergeant selected (' + curPiece.pts + ' pts)';
+promoBox.style.display = 'flex';
+empBtn.style.display = (!st.empAlive && !st.empressAlive && !st.emergencyUsed) ? 'inline-block' : 'none';
+} else {
+promoBox.style.display = 'none';
+document.getElementById('infoText').textContent = curPiece
+? 'Selected ' + curPiece.type
+: 'Select a piece to move';
+}
+drawBoard();
+}
+function drawBoard() {
+const svg = document.getElementById('boardSvg');
+svg.innerHTML = '';
+const w = Math.sqrt(3) * HEX_R;
+const h = 2 * HEX_R;
+const svgNS = 'w3.org';
+for (let r = 0; r < ROWS; r++) {
+for (let c = 0; c < COLS; c++) {
+const cx = 60 + c * w + (r % 2 === 1 ? w / 2 : 0);
+const cy = 50 + r * (h * 0.75);
+const pts = [];
+for (let i = 0; i < 6; i++) {
+const angle = (Math.PI / 180) * (60 * i - 30);
+pts.push((cx + HEX_R * Math.cos(angle)) + ',' + (cy + HEX_R * Math.sin(angle)));
+}
+const isSel = selected && selected.r === r && selected.c === c;
+const act = legalActions.find(a => a.r === r && a.c === c);
+let fill = ['#334155', '#475569', '#273549'][(r + c) % 3];
+if (isSel) {
+fill = '#d97706';
+} else if (act) {
+fill = act.type === 'move' ? '#0284c7' : '#e11d48';
+}
+const poly = document.createElementNS(svgNS, 'polygon');
+poly.setAttribute('points', pts.join(' '));
+poly.setAttribute('fill', fill);
+poly.setAttribute('stroke', '#0f172a');
+poly.setAttribute('stroke-width', '2');
+poly.style.cursor = 'pointer';
+poly.onclick = () => handleCellClick(r, c);
+svg.appendChild(poly);
+const piece = board[r][c];
+if (piece) {
+const circle = document.createElementNS(svgNS, 'circle');
+circle.setAttribute('cx', cx);
+circle.setAttribute('cy', cy);
+circle.setAttribute('r', 18);
+circle.setAttribute('fill', piece.owner === 1 ? '#0ea5e9' : '#f43f5e');
+circle.setAttribute('stroke', '#fff');
+circle.setAttribute('stroke-width', piece.type === 'E' ? '3' : '1.5');
+circle.style.pointerEvents = 'none';
+svg.appendChild(circle);
+const text = document.createElementNS(svgNS, 'text');
+text.setAttribute('x', cx);
+text.setAttribute('y', cy + 5);
+text.setAttribute('text-anchor', 'middle');
+text.setAttribute('fill', '#fff');
+text.setAttribute('font-weight', 'bold');
+text.setAttribute('font-size', '13');
+text.style.pointerEvents = 'none';
+text.textContent = piece.type + (piece.type === 'S' && piece.pts > 0 ? piece.pts : '');
+svg.appendChild(text);
+}
+}
+}
+}
+resetGame();
+
